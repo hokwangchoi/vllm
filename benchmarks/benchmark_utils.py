@@ -1,7 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+import os
+import subprocess
+import sys
 import time
 from types import TracebackType
+
+KV_CACHE_BACKENDS = ("python", "rust")
 
 
 # Collect time and generate time metrics
@@ -52,3 +57,23 @@ class TimeCollector:
         exc_traceback: TracebackType | None,
     ) -> None:
         self.collect(time.monotonic_ns() - self.start_time)
+
+
+def run_kv_cache_backend(backend: str) -> bool:
+    """Make this process use the ``backend`` KV cache block pool.
+
+    The backend is fixed when vLLM is imported (``VLLM_USE_RUST_KV_CACHE``), so
+    a mismatch re-runs the script with the env var set; ``"both"`` runs it once
+    per backend. Returns whether the caller should run the benchmark itself.
+    """
+    current = "rust" if os.getenv("VLLM_USE_RUST_KV_CACHE", "0") == "1" else "python"
+    if backend == current:
+        return True
+    argv = list(sys.argv)
+    i = argv.index("--backend")
+    for b in KV_CACHE_BACKENDS if backend == "both" else (backend,):
+        print(f"### KV cache backend: {b}", flush=True)
+        argv[i + 1] = b
+        env = dict(os.environ, VLLM_USE_RUST_KV_CACHE="1" if b == "rust" else "0")
+        subprocess.run([sys.executable, *argv], env=env, check=True)
+    return False

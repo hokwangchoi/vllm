@@ -15,6 +15,7 @@ from vllm.v1.core.kv_cache_utils import (
     BlockHashListWithBlockSize,
     BlockHashWithGroupId,
     KVCacheBlock,
+    kv_cache_rs,
     resolve_block_hashes,
     trim_null_head,
 )
@@ -791,12 +792,26 @@ class FullAttentionManager(SingleTypeKVCacheManager):
         )
         # Phase 1: longest run of cached full blocks from the start. A missing
         # block implies every later block misses too (chained hashes).
-        for block_hash in itertools.islice(full_block_hashes, max_length // block_size):
-            cached_block = block_pool.get_cached_block(block_hash, kv_cache_group_ids)
-            if not cached_block:
-                break
-            for computed, cached in zip(computed_blocks, cached_block):
-                computed.append(cached)
+        if kv_cache_rs is not None:
+            computed_blocks = tuple(
+                kv_cache_rs.find_longest_prefix_hit(
+                    block_pool.cached_block_hash_to_block,
+                    full_block_hashes,
+                    kv_cache_group_ids,
+                    max_length // block_size,
+                )
+            )
+        else:
+            for block_hash in itertools.islice(
+                full_block_hashes, max_length // block_size
+            ):
+                cached_block = block_pool.get_cached_block(
+                    block_hash, kv_cache_group_ids
+                )
+                if not cached_block:
+                    break
+                for computed, cached in zip(computed_blocks, cached_block):
+                    computed.append(cached)
         hit_length = len(computed_blocks[0]) * block_size
 
         # Phase 2 (fine-grained only): extend into the first non-full block by
@@ -1520,6 +1535,23 @@ class MambaManager(SingleTypeKVCacheManager):
             return computed_blocks, hit_length
 
         max_num_blocks = max_length // block_size
+        if kv_cache_rs is not None:
+            hit = kv_cache_rs.find_last_aligned_hit(
+                block_pool.cached_block_hash_to_block,
+                block_hashes,
+                kv_cache_group_ids,
+                max_num_blocks,
+                block_size,
+                alignment_tokens,
+            )
+            if hit is not None:
+                i, cached_block = hit
+                for computed, cached in zip(computed_blocks, cached_block):
+                    computed.extend([block_pool.null_block] * i)
+                    computed.append(cached)
+                hit_length = (i + 1) * block_size
+            return computed_blocks, hit_length
+
         # Search from right to left and early stop when a match is found.
         for i in range(max_num_blocks - 1, -1, -1):
             if cached_block := block_pool.get_cached_block(

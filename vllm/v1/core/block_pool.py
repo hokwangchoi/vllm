@@ -23,6 +23,7 @@ from vllm.v1.core.kv_cache_utils import (
     generate_lookahead_block_hash_extra_keys,
     get_block_hash,
     get_group_id,
+    kv_cache_rs,
     make_block_hash_with_group_id,
     maybe_convert_block_hash,
     resolve_block_hashes,
@@ -134,6 +135,10 @@ class BlockHashToBlockMap:
         raise AssertionError(f"Invalid KV cache block type {type(blocks)}")
 
 
+if kv_cache_rs is not None:
+    BlockHashToBlockMap = kv_cache_rs.BlockHashToBlockMap  # type: ignore[misc]  # noqa: F811
+
+
 class BlockPool:
     """BlockPool that manages KVCacheBlocks.
     It provides methods to allocate, free and cache the kv cache blocks. The
@@ -214,6 +219,10 @@ class BlockPool:
             The cached blocks if exists, or None.
 
         """
+        if kv_cache_rs is not None:
+            return kv_cache_rs.get_cached_block(
+                self.cached_block_hash_to_block, block_hash, kv_cache_group_ids
+            )
         cached_blocks = []
         for group_id in kv_cache_group_ids:
             block_hash_with_group_id = make_block_hash_with_group_id(
@@ -718,6 +727,21 @@ class BlockPool:
         if num_blocks > self.get_num_free_blocks():
             raise ValueError(f"Cannot get {num_blocks} free blocks from the pool")
 
+        if (
+            kv_cache_rs is not None
+            and self.metrics_collector is None
+            and not self._reuse_watchers
+        ):
+            blocks, evicted_hashes = kv_cache_rs.get_new_blocks(
+                self.free_block_queue,
+                self.cached_block_hash_to_block,
+                self.cached_block_hashes_by_block,
+                num_blocks,
+                self.enable_caching,
+            )
+            self._emit_block_removed_events(evicted_hashes)
+            return blocks
+
         ret: list[KVCacheBlock] = self.free_block_queue.popleft_n(num_blocks)
 
         if self._reuse_watchers:
@@ -798,6 +822,9 @@ class BlockPool:
             blocks: A list of blocks to touch.
 
         """
+        if kv_cache_rs is not None and self.metrics_collector is None:
+            kv_cache_rs.touch(self.free_block_queue, blocks)
+            return
         for block in blocks:
             if block.is_null:
                 continue
@@ -822,6 +849,13 @@ class BlockPool:
                 priority.
 
         """
+        if kv_cache_rs is not None:
+            other = kv_cache_rs.free_blocks(
+                self, self.free_block_queue, ordered_blocks, self.enable_caching
+            )
+            for pool, pool_blocks in (other or {}).items():
+                pool.free_blocks(pool_blocks)
+            return
         # Identify blocks with hash (LRU cache) and without it (never match APC)
         blocks_to_evict_last = []
         blocks_to_evict_first = []

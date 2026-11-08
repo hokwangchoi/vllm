@@ -4,6 +4,7 @@
 
 import copy
 import hashlib
+import importlib
 import math
 import os
 from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -517,6 +518,14 @@ class FreeKVCacheBlockQueue:
         while curr_block is not None and curr_block is not self.fake_free_list_tail:
             yield curr_block
             curr_block = curr_block.next_free_block
+
+
+kv_cache_rs: Any = None
+if envs.VLLM_USE_RUST_KV_CACHE:
+    kv_cache_rs = importlib.import_module("vllm._rust_kv_cache")
+
+    KVCacheBlock = kv_cache_rs.KVCacheBlock  # type: ignore[misc]  # noqa: F811
+    FreeKVCacheBlockQueue = kv_cache_rs.FreeKVCacheBlockQueue  # type: ignore[misc]  # noqa: F811
 
 
 def _gen_mm_extra_hash_keys(
