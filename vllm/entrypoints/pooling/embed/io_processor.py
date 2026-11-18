@@ -152,14 +152,16 @@ class EmbedIOProcessor(PoolingIOProcessor):
         prompt_request_ids: list[str] = []
         chunked_embedding_metadata: list[ChunkedEmbeddingMetadata] = []
         for prompt_idx, engine_input in enumerate(ctx.engine_inputs):
-            token_ids = engine_input["prompts"].get("prompt_token_ids", None)
-            if token_ids is None:
-                raise NotImplementedError(
-                    "Long Text Embedding with Chunked Processing does "
-                    "not support EmbedsPrompt and EncoderDecoderInput."
+            # Mixed-mode embeds inputs also carry prompt_token_ids.
+            if engine_input["prompts"]["type"] != "token":
+                raise VLLMValidationError(
+                    "Chunked embedding processing does not support "
+                    "prompt_embeds or encoder-decoder inputs."
                 )
 
-            prompt_token_ids = cast(list[int], token_ids)
+            prompt_token_ids = cast(
+                list[int], engine_input["prompts"]["prompt_token_ids"]
+            )
             cache_salt = cast(str | None, engine_input["prompts"].get("cache_salt"))
 
             for chunk_idx, chunk_tokens in enumerate(

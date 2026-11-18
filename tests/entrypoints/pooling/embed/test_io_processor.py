@@ -24,7 +24,7 @@ from vllm.entrypoints.pooling.types import (
     PoolingServeContext,
 )
 from vllm.exceptions import VLLMValidationError
-from vllm.inputs import mm_input, tokens_input
+from vllm.inputs import embeds_input, mm_input, tokens_input
 from vllm.multimodal.inputs import MultiModalKwargsItems, PlaceholderRange
 from vllm.outputs import PoolingOutput, PoolingRequestOutput
 
@@ -552,6 +552,20 @@ class TestChunkedEmbeddingProcessing:
             handler.maybe_pre_process_chunked(ctx)
         assert ctx.engine_inputs[1]["prompts"] is image_prompt
         assert ctx.original_engine_inputs is None
+
+    def test_mixed_prompt_embeds_rejected(self):
+        """Chunking token IDs alone would drop the prompt_embeds rows."""
+        handler = self._make_handler()
+        ctx = self._make_context()
+        assert ctx.engine_inputs is not None
+        ctx.engine_inputs[1]["prompts"] = embeds_input(
+            prompt_embeds=torch.zeros(2, 8),
+            prompt_token_ids=[10, 11],
+            is_token_ids=[False, True],
+        )
+
+        with pytest.raises(VLLMValidationError, match="prompt_embeds"):
+            handler.maybe_pre_process_chunked(ctx)
 
     def test_aggregation_uses_metadata_not_request_id_parsing(self):
         handler = self._make_handler()
